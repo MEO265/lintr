@@ -5,9 +5,8 @@
 #' while `floor(0.3 * 10)` returns 3. This linter suggests reduced fractions
 #' inside `as.integer()`, `ceiling()`, `floor()`, and `trunc()`.
 #' The replacement can still round, so check that it suits your inputs.
-#'
-#' @param lint_exact_binary Logical, whether to include fractions such as
-#'   `0.5` that are exactly representable in binary. Defaults to `FALSE`.
+#' Binary-exact factors such as `0.5` are skipped. The intermediate product
+#' can overflow to `Inf` even when the original result is finite.
 #'
 #' @examples
 #' # will produce lints
@@ -23,7 +22,7 @@
 #'
 #' # okay
 #' lint(
-#'   text = "as.integer((x * 7.0) / 50L)",
+#'   text = "as.integer((x * 7.0) / 50.0)",
 #'   linters = decimal_fraction_linter()
 #' )
 #'
@@ -35,217 +34,123 @@
 #' @evalRd rd_tags("decimal_fraction_linter")
 #' @seealso [linters] for a complete list of linters available in lintr.
 #' @export
-decimal_fraction_linter <- function(lint_exact_binary = FALSE) {
+# nolint next: cyclocomp_linter. Helpers in factory inflate complexity (gaborcsardi/cyclocomp#30).
+decimal_fraction_linter <- function() {
+  tracked_funs <- c("as.integer", "ceiling", "floor", "trunc")
+  # For a pipe, the argument is on the left.
+  argument_xpath <- "
+    parent::expr[not(OP-COMMA or preceding-sibling::PIPE or preceding-sibling::SPECIAL[text() = '%>%'])]/expr[2]
+    | parent::expr[not(expr[2]) and preceding-sibling::PIPE]/preceding-sibling::expr[1]
+    | parent::expr[not(expr[2]) and preceding-sibling::SPECIAL[text() = '%>%']]/preceding-sibling::expr[1]
+  "
+  # Exclude methods and calls to other packages.
+  call_xpath <- "boolean(not(OP-DOLLAR or OP-AT or SYMBOL_PACKAGE[text() != 'base']))"
+
+  reduced_fraction <- function(number) {
+    # NUM_CONST also includes complex, hexadecimal and integer literals.
+    if (grepl("[iLxX]", number)) {
+      return(NULL)
+    }
+    split_exp <- strsplit(number, "[eE]")[[1L]]
+    exponent <- if (length(split_exp) > 1L) as.numeric(split_exp[[2L]]) else 0L
+    parts <- strsplit(split_exp[[1L]], ".", fixed = TRUE)[[1L]]
+    digits <- sub("0+$", "", paste(parts, collapse = ""))
+    places <- nchar(digits) - nchar(parts[[1L]]) - exponent
+    if (!nzchar(digits) || places < 1L || places > 9L) {
+      return(NULL)
+    }
+    # A fraction over 10^n is binary-exact if all n factors of 5 cancel.
+    numerator <- as.numeric(digits)
+    if (numerator > .Machine[["integer.max"]] || numerator %% 5L^places == 0L) {
+      return(NULL)
+    }
+    denominator <- 10L^places
+    a <- numerator
+    b <- denominator
+    while (b != 0L) {
+      remainder <- a %% b
+      a <- b
+      b <- remainder
+    }
+    c(numerator = numerator %/% a, denominator = denominator %/% a)
+  }
+
+  # Only direct operands can be factors. The other operand may contain
+  # constants of its own, as in x[1L] * 0.1 or sum(x, na.rm = TRUE) * 0.1.
+  signed_literal <- function(node) {
+    node <- unwrap_parens(node)
+    signed <- xml_find_lgl_(node, "boolean((OP-MINUS or OP-PLUS) and count(expr) = 1)")
+    negative <- signed && xml_find_lgl_(node, "boolean(OP-MINUS)")
+    if (signed) {
+      node <- unwrap_parens(xml_find_first_(node, "expr"))
+    }
+    list(literal = xml_find_all_(node, "NUM_CONST"), negative = negative)
+  }
+
+  suggestion <- function(fun) {
+    arguments <- xml_find_all_(fun, argument_xpath)
+    if (length(arguments) != 1L) {
+      return(NULL)
+    }
+    arg <- unwrap_parens(arguments[[1L]])
+    if (!xml_find_lgl_(arg, "boolean(OP-STAR or OP-SLASH)")) {
+      return(NULL)
+    }
+    operands <- xml_find_all_(arg, "expr")
+    factors <- lapply(operands, signed_literal)
+    is_numeric <- vapply(factors, function(x) length(x$literal), integer(1L)) > 0L
+    division <- xml_find_lgl_(arg, "boolean(OP-SLASH)")
+    if (sum(is_numeric) != 1L || (division && is_numeric[1L])) {
+      return(NULL)
+    }
+    decimal_factor <- factors[[which(is_numeric)]]
+    fraction <- reduced_fraction(xml_text(decimal_factor$literal))
+    if (is.null(fraction)) {
+      return(NULL)
+    }
+    other <- tryCatch(xml2lang(operands[[which(!is_numeric)]]), error = function(e) NULL)
+    if (is.null(other) || (is.call(other) && identical(other[[1L]], quote(`{`)))) {
+      return(NULL)
+    }
+    if (division) {
+      fraction <- rev(fraction)
+    }
+    numerator <- fraction[[1L]]
+    denominator <- fraction[[2L]]
+    if (decimal_factor$negative) {
+      numerator <- -numerator
+    }
+    if (numerator == -1L) {
+      other <- call("-", other)
+    }
+    replacement <- deparse1(other)
+    # Multiply in double precision to avoid overflowing integer inputs.
+    if (abs(numerator) == 1L) {
+      replacement <- sprintf("%s / %dL", replacement, denominator)
+    } else if (denominator == 1L) {
+      replacement <- sprintf("%s * %d.0", replacement, numerator)
+    } else {
+      replacement <- sprintf("(%s * %d.0) / %d.0", replacement, numerator, denominator)
+    }
+    name <- get_r_string(fun, "SYMBOL_FUNCTION_CALL")
+    if (xml_find_lgl_(fun, "boolean(SYMBOL_PACKAGE)")) {
+      name <- paste0("base::", name)
+    }
+    list(
+      literal = decimal_factor$literal,
+      message = sprintf("Use %s(%s) to avoid floating-point rounding.", name, replacement)
+    )
+  }
+
   Linter(linter_level = "expression", function(source_expression) {
-    tracked_funs <- c("as.integer", "ceiling", "floor", "trunc")
-    xml_calls <- source_expression$xml_find_function_calls(tracked_funs)
-    if (length(xml_calls) == 0L) {
+    calls <- source_expression$xml_find_function_calls(tracked_funs)
+    calls <- calls[xml_find_lgl_(calls, call_xpath)]
+    suggestions <- Filter(Negate(is.null), lapply(calls, suggestion))
+    if (length(suggestions) == 0L) {
       return(list())
     }
-
-    # Require one literal per call before collecting operands across calls.
-    # For division the literal must be the divisor.
-    bad_expr <- xml_find_all_(
-      xml_calls,
-      "parent::expr[not(OP-COMMA) and expr[2][
-        (OP-STAR or (OP-SLASH and expr[2]//NUM_CONST))
-        and count(.//NUM_CONST) = 1
-        and .//NUM_CONST[
-          contains(text(), '.')
-          or contains(translate(text(), 'E', 'e'), 'e-')
-        ]
-      ]]"
-    )
-    if (length(bad_expr) == 0L) {
-      return(list())
-    }
-
-    bad_expr <- strip_comments_from_subtree(bad_expr)
-    arg_expr <- xml_find_all_(bad_expr, "expr[2]")
-    operands <- xml_find_all_(arg_expr, "expr")
-    is_numeric_child <- xml_find_lgl_(operands, "boolean(.//NUM_CONST)")
-    # Keep whitespace between tokens, e.g. in (if (flag) x else y).
-    other_factor <- vapply(operands[!is_numeric_child], function(node) {
-      tryCatch(deparse1(xml2lang(node)), error = function(e) NA_character_)
-    }, character(1L))
-    operator <- xml_find_chr_(arg_expr, "name(OP-STAR | OP-SLASH)")
-
-    # A number inside a function call or another calculation isn't itself the factor.
-    factors <- lapply(operands[is_numeric_child], unwrap_parens)
-    is_negative <- vapply(factors, xml_find_lgl_, logical(1L), xpath = "boolean(OP-MINUS)")
-    fractions <- lapply(factors, function(factor) {
-      if (xml_find_lgl_(factor, "boolean((OP-MINUS or OP-PLUS) and count(expr) = 1)")) {
-        factor <- unwrap_parens(xml_find_first_(factor, "expr"))
-      }
-      literal <- xml_find_first_(factor, "NUM_CONST")
-      parts <- extract_decimal_parts(xml_text(literal))
-      if (is.null(parts) || (!lint_exact_binary && is_exact_binary_literal(parts[["fractional_part"]]))) {
-        return(NULL)
-      }
-      convert_parts_to_fraction(
-        integer_part = parts[["integer_part"]],
-        fractional_part = parts[["fractional_part"]]
-      )
-    })
-    filtered <- filter_decimal_fractions(
-      bad_expr = bad_expr,
-      other_factor = other_factor,
-      operator = operator,
-      is_negative = is_negative,
-      fractions = fractions
-    )
-    if (length(filtered[["bad_expr"]]) == 0L) {
-      return(list())
-    }
-
-    call_names <- xp_call_name(filtered[["bad_expr"]], depth = 1L)
-    lint_message <- build_decimal_fraction_message(
-      fractions = filtered[["fractions"]],
-      call_names = call_names,
-      other_factor = filtered[["other_factor"]],
-      operator = filtered[["operator"]],
-      is_negative = filtered[["is_negative"]]
-    )
-
-    xml_nodes_to_lints(
-      xml_find_all_(filtered[["bad_expr"]], "expr[2]//NUM_CONST"),
-      source_expression = source_expression,
-      lint_message = lint_message,
-      type = "warning"
-    )
+    literals <- do.call(combine_nodesets, lapply(suggestions, `[[`, "literal"))
+    messages <- vapply(suggestions, `[[`, character(1L), "message")
+    xml_nodes_to_lints(literals, source_expression, messages, type = "warning")
   })
-}
-
-filter_decimal_fractions <- function(bad_expr, other_factor, operator, is_negative, fractions) {
-  has_fraction <- !is.na(other_factor) & vapply(fractions, Negate(is.null), logical(1L))
-  list(
-    bad_expr = bad_expr[has_fraction],
-    other_factor = other_factor[has_fraction],
-    operator = operator[has_fraction],
-    is_negative = is_negative[has_fraction],
-    fractions = fractions[has_fraction]
-  )
-}
-
-build_decimal_fraction_message <- function(fractions, call_names, other_factor, operator, is_negative) {
-  vapply(seq_along(fractions), function(idx) {
-    fraction <- fractions[[idx]]
-    sign_factor <- ifelse(is_negative[[idx]], -1L, 1L)
-    numerator <- sign_factor * fraction[["numerator"]]
-    denominator <- fraction[["denominator"]]
-    if (operator[[idx]] == "OP-SLASH") {
-      numerator <- sign_factor * fraction[["denominator"]]
-      denominator <- fraction[["numerator"]]
-    }
-    has_mult_part <- numerator != 1L
-    has_div_part <- denominator != 1L
-    # Keep multiplication in double precision even when the other factor is an integer.
-    mult_part <- if (has_mult_part) sprintf(" * %d.0", numerator) else ""
-    div_part <- if (has_div_part) sprintf(" / %dL", denominator) else ""
-    replacement_template <- if (has_mult_part && has_div_part) "%s((%s%s)%s)" else "%s(%s%s%s)"
-    replacement <- sprintf(
-      replacement_template,
-      call_names[[idx]],
-      other_factor[[idx]],
-      mult_part,
-      div_part
-    )
-    sprintf(
-      "Use %s to avoid floating-point rounding.",
-      replacement
-    )
-  }, character(1L))
-}
-
-#' Determine if a decimal literal is exactly representable in binary
-#'
-#' @param fractional_part Character scalar containing fractional digits.
-#' @return `TRUE` when the literal is exactly representable in binary.
-#' @keywords internal
-#' @rdname decimal_fraction_helpers
-is_exact_binary_literal <- function(fractional_part) {
-  # A fraction over 10^n is binary-exact if all n factors of 5 cancel.
-  as.integer(fractional_part) %% 5L^nchar(fractional_part) == 0L
-}
-
-#' Extract decimal literal parts with exponent applied
-#'
-#' @param number Character scalar decimal literal.
-#' @return A list with `integer_part` and `fractional_part`, or `NULL` if invalid.
-#' @keywords internal
-#' @rdname decimal_fraction_helpers
-extract_decimal_parts <- function(number) {
-  # NUM_CONST also includes complex, hexadecimal and integer literals.
-  if (is.na(number) || grepl("[iLxX]", number)) {
-    return(NULL)
-  }
-  split_exp <- strsplit(number, "[eE]", perl = TRUE)[[1L]]
-  mantissa <- split_exp[[1L]]
-  exponent <- if (length(split_exp) > 1L) as.numeric(split_exp[[2L]]) else 0L
-
-  parts <- strsplit(mantissa, ".", fixed = TRUE)[[1L]]
-  digits_text <- sub("0+$", "", paste(parts, collapse = ""))
-  new_decimal_pos <- nchar(parts[[1L]]) + exponent
-  # The unreduced denominator 10^n must fit in an R integer.
-  decimal_places <- nchar(digits_text) - new_decimal_pos
-  if (!nzchar(digits_text) || decimal_places < 1L || decimal_places > 9L) {
-    return(NULL)
-  }
-  if (new_decimal_pos <= 0L) {
-    integer_part <- "0"
-    fractional_part <- paste0(strrep("0", abs(new_decimal_pos)), digits_text)
-  } else {
-    integer_part <- substr(digits_text, 1L, new_decimal_pos)
-    fractional_part <- substr(digits_text, new_decimal_pos + 1L, nchar(digits_text))
-  }
-  list(integer_part = integer_part, fractional_part = fractional_part)
-}
-
-#' Convert decimal literal parts to a reduced fraction
-#'
-#' @param integer_part Character scalar integer part.
-#' @param fractional_part Character scalar fractional part.
-#' @return A list with `numerator` and `denominator`, or `NULL` if invalid.
-#' @keywords internal
-#' @rdname decimal_fraction_helpers
-convert_parts_to_fraction <- function(integer_part, fractional_part) {
-  numerator <- as.numeric(paste0(integer_part, fractional_part))
-  denominator <- 10.0^nchar(fractional_part)
-  reduce_fraction(numerator, denominator)
-}
-
-#' Normalize a fraction into reduced integer form
-#'
-#' @param numerator Integer numerator.
-#' @param denominator Integer denominator.
-#' @return A reduced fraction list or `NULL` if invalid.
-#' @keywords internal
-#' @rdname decimal_fraction_helpers
-reduce_fraction <- function(numerator, denominator) {
-  if (numerator > .Machine[["integer.max"]]) {
-    return(NULL)
-  }
-  numerator <- as.integer(numerator)
-  denominator <- as.integer(denominator)
-  divisor <- integer_gcd(abs(numerator), denominator)
-  numerator <- numerator %/% divisor
-  denominator <- denominator %/% divisor
-
-  list(numerator = numerator, denominator = denominator)
-}
-
-#' Compute the greatest common divisor for integers
-#'
-#' @param a Integer.
-#' @param b Integer.
-#' @return Integer greatest common divisor.
-#' @keywords internal
-#' @rdname decimal_fraction_helpers
-integer_gcd <- function(a, b) {
-  while (b != 0L) {
-    tmp <- b
-    b <- a %% b
-    a <- tmp
-  }
-  abs(a)
 }
