@@ -16,6 +16,53 @@ test_that("floating point comparisons are linted", {
   expect_lint("match(c(1, y, Z), x)", lint_msg, linters = linter)
 })
 
+test_that("exact comparisons are checked independently of the other operand", {
+  linter <- float_comparison_linter()
+  lint_msg <- "Avoid equality comparisons with non-integer numerics"
+
+  expect_lint("x != 0.1", lint_msg, linter)
+  expect_lint("x %/% 2L == 3.5", lint_msg, linter)
+  expect_lint("0.1 != x %/% 2L", lint_msg, linter)
+  expect_no_lint("x < 0.1", linter)
+  expect_no_lint("x <= 0.1", linter)
+  expect_no_lint("x > 0.1", linter)
+  expect_no_lint("x >= 0.1", linter)
+  expect_no_lint("x != 3L", linter)
+})
+
+test_that("signs and parentheses preserve the literal or fraction", {
+  linter <- float_comparison_linter()
+  lint_msg <- "Avoid equality comparisons with non-integer numerics"
+
+  expect_lint("x == +0.1", lint_msg, linter)
+  expect_lint("x == (0.1)", lint_msg, linter)
+  expect_lint("x == (-0.1)", lint_msg, linter)
+  expect_lint("x == +(0.1)", lint_msg, linter)
+  expect_lint("x == -(1 / 10)", lint_msg, linter)
+  expect_lint("x == +1 / 10", lint_msg, linter)
+  expect_lint("x %in% c((0.1), y)", "tolerance-based lookup", linter)
+  expect_lint("match(x, +0.1)", "tolerance-based lookup", linter)
+  expect_no_lint("x == (+1L)", linter)
+  expect_no_lint("x == (y + 0.1)", linter)
+  expect_no_lint("x == f(0.1)", linter)
+})
+
+test_that("hexadecimal digits and exponents are distinguished", {
+  linter <- float_comparison_linter()
+  lint_msg <- "Avoid equality comparisons with non-integer numerics"
+  expect_lint("x == 0x1e", lint_msg, linter)
+  expect_lint("x == 0x1p-1", lint_msg, linter)
+  expect_no_lint("x == 0x1eL", linter)
+
+  linter <- float_comparison_linter(lint_implicit_integer = FALSE)
+  expect_no_lint("x == 0x1e", linter)
+  expect_no_lint("x == 0X1E", linter)
+  expect_lint("x == 0x1p-1", lint_msg, linter)
+  expect_lint("x == 0X1P-1", lint_msg, linter)
+  expect_lint("x == 0x1.8", lint_msg, linter)
+  expect_lint("x == 1E-3", lint_msg, linter)
+})
+
 test_that("integer comparisons are not linted", {
   linter <- float_comparison_linter()
 

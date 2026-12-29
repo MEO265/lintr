@@ -1,12 +1,13 @@
 #' Avoid exact comparisons with floating-point literals
 #'
-#' Rounding can make `0.1 * 3 == 0.3` return `FALSE`. For elementwise
+#' Rounding can make `0.1 * 3 == 0.3` return `FALSE`. This linter checks
+#' `==`, `!=`, `%in%`, and `match()` for floating-point literals. For elementwise
 #' comparisons, choose a tolerance `eps` appropriate for the scale of the data.
 #' For `%in%` and `match()`, decide how to handle missing values and multiple
 #' matches. The examples below assume finite inputs and a scalar lookup value.
 #'
 #' @param lint_implicit_integer Logical, default `TRUE`. Set to `FALSE` to skip
-#'   plain numeric literals like `3`. Fractions such as `1 / 10` are still checked.
+#'   plain numeric literals like `3` and `0x1e`. Fractions such as `1 / 10` are still checked.
 #'
 #' @examples
 #' # will produce lints
@@ -51,8 +52,14 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     "
       and (
         contains(text(), '.')
-        or contains(text(), 'e')
-        or contains(text(), 'E')
+        or (
+          (starts-with(text(), '0x') or starts-with(text(), '0X'))
+          and (contains(text(), 'p') or contains(text(), 'P'))
+        )
+        or (
+          not(starts-with(text(), '0x') or starts-with(text(), '0X'))
+          and (contains(text(), 'e') or contains(text(), 'E'))
+        )
       )
     "
   }
@@ -68,41 +75,26 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     ]
   ")
 
-  integer_division <- "
-    SPECIAL[text() = '%/%']
-  "
+  # A call also has parentheses, but its function expression precedes the opening parenthesis.
+  wrapper <- "OP-LEFT-PAREN[not(preceding-sibling::expr)] or ((OP-PLUS or OP-MINUS) and count(expr) = 1)"
+  numeric_literal <- glue("NUM_CONST or (({wrapper}) and expr[NUM_CONST])")
 
-  numeric_literal <- "
-    NUM_CONST
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[NUM_CONST]
-    )
-  "
-
+  # R parses -1/10 as (-1)/10. In -(1/10), the parentheses separate the sign from OP-SLASH.
   non_integer_division <- glue("
-    (OP-SLASH or OP-DIV)
-    and count(expr) = 2
+    OP-SLASH
     and expr[1][{numeric_literal}]
     and expr[2][{numeric_literal}]
   ")
 
-  base_non_integer_expr <- glue("
+  literal_or_division <- glue("
     {non_integer_const}
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[{non_integer_const}]
-    )
-    or (
-      {non_integer_division}
-    )
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[{non_integer_division}]
-    )
+    or ({non_integer_division})
+  ")
+
+  base_non_integer_expr <- glue("
+    {literal_or_division}
+    or (({wrapper}) and expr[{literal_or_division}])
+    or (({wrapper}) and expr[{wrapper}]/expr[{literal_or_division}])
   ")
 
   non_integer_c_call <- glue("
@@ -117,12 +109,10 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     )
   ")
 
+  exact_comparisons <- infix_metadata$xml_tag[infix_metadata$string_value %in% c("==", "!=")]
   xpath <- glue("
-    (//EQ | //SPECIAL[text() = '%in%'])[
-      parent::expr[
-        expr[{non_integer_expr}]
-        and not(expr[{integer_division}])
-      ]
+    (//{exact_comparisons[1L]} | //{exact_comparisons[2L]} | //SPECIAL[text() = '%in%'])[
+      parent::expr[expr[{non_integer_expr}]]
     ]
   ")
   is_numeric_xpath <- glue("boolean({non_integer_expr})")
@@ -170,7 +160,7 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     c(
       xml_nodes_to_lints(
         comparisons, source_expression,
-        lint_message = ifelse(xml_name_(comparisons) == "EQ", equality_message, lookup_message),
+        lint_message = ifelse(xml_name_(comparisons) %in% exact_comparisons, equality_message, lookup_message),
         type = "warning"
       ),
       xml_nodes_to_lints(
