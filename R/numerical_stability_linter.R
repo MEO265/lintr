@@ -225,7 +225,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     # For positional calls, name only the flags that explain the replacement.
     if (is.null(names(original))) {
       names(arguments)[!names(arguments) %in% c("log", "log.p", "lower.tail")] <- ""
-    } else if (names(original)[2L] == "" && names(arguments)[1L] %in% c("x", "q", "p")) {
+    } else if (names(original)[2L] == "" && !names(arguments)[1L] %in% names(original)) {
       names(arguments)[1L] <- ""
     }
     as.call(c(list(call_head), arguments))
@@ -381,8 +381,8 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
   negate <- function(expr) {
     expr <- unwrap(expr)
     if (is_operator(expr, "-", 1L)) return(expr[[2L]])
-    if (is.symbol(expr) || is.numeric(expr)) return(call("-", expr))
-    call("-", call("(", expr))
+    # Let R's deparser add parentheses where operator precedence requires them.
+    call("-", expr)
   }
 
   expm1_call <- function(expr) {

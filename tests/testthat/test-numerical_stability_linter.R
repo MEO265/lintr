@@ -13,6 +13,9 @@ patrick::with_parameters_test_that(
     "base:::log(0x1 + x)",                      "log1p(x)",
     "log(+1 + x)",                              "log1p(x)",
     "log(1 - x)",                               "log1p(-x)",
+    "log(1 - f(x))",                            "log1p(-f(x))",
+    "log(1 - x[1L])",                           "log1p(-x[1L])",
+    "log(1 - x^2)",                             "log1p(-x^2)",
     "log(1 - (x + y))",                         "log1p(-(x + y))",
     "exp(x) - 1",                               "expm1(x)",
     "(base::exp(x = x + y)) - (1.0)",           "expm1(x + y)",
@@ -38,6 +41,7 @@ patrick::with_parameters_test_that(
   .cases = tibble::tribble(
     ~input,                                 ~expected,
     "log(beta(a, b))",                     "lbeta(a, b)",
+    "log(beta(a, b = y))",                 "lbeta(a, b = y)",
     "base::log(base::beta(b = y, a = x))", "base::lbeta(a = x, b = y)",
     "log(beta(a, a = b))",                 "lbeta(a = b, b = a)",
     "log(abs(gamma(x)))",                  "lgamma(x)",
@@ -69,6 +73,7 @@ patrick::with_parameters_test_that(
   .cases = tibble::tribble(
     ~input,                                                 ~expected,
     "log(dnorm(x))",                                       "dnorm(x, log = TRUE)",
+    "log(dnorm(0, x = y, sd = 3))",                        "dnorm(x = y, mean = 0, sd = 3, log = TRUE)",
     "log(stats::dnorm(x))",                                "stats::dnorm(x, log = TRUE)",
     "log(stats::dnorm(x, 2, 3, FALSE))",                   "stats::dnorm(x, 2, 3, log = TRUE)",
     "log(dnorm(sd = 3, x = x, log = FALSE, mean = 2))",    "dnorm(x = x, mean = 2, sd = 3, log = TRUE)",
