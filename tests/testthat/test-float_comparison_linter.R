@@ -37,6 +37,16 @@ test_that("integer comparisons are not linted", {
   expect_no_lint("match(TRUE, x)", linters = linter)
 })
 
+test_that("only unqualified and base match calls are checked", {
+  linter <- float_comparison_linter()
+  expect_no_lint("obj$match(x, 0.1)", linter)
+  expect_no_lint("obj@match(x, 0.1)", linter)
+  expect_no_lint("other::match(x, 0.1)", linter)
+  expect_no_lint("other:::match(x, 0.1)", linter)
+  expect_lint("match(x, 0.1)", "tolerance-based lookup", linter)
+  expect_lint("base::match(x, 0.1)", "tolerance-based lookup", linter)
+})
+
 test_that("match checks only the values being compared", {
   linter <- float_comparison_linter()
   expect_no_lint("match(x, y, nomatch = 0)", linter)
@@ -45,6 +55,12 @@ test_that("match checks only the values being compared", {
   expect_no_lint("match(table = y, x, 0)", linter)
   expect_no_lint("x |> match(y, 0)", linter)
   expect_no_lint("x %>% match(y, 0)", linter)
+  expect_lint("0.1 |> match(x)", "tolerance-based lookup", linter)
+  expect_lint("0.1 %>% match(x)", "tolerance-based lookup", linter)
+  expect_lint("0.1 %>% match(x, .)", "tolerance-based lookup", linter)
+  expect_no_lint("0.1 %>% match(x, y, nomatch = .)", linter)
+  expect_no_lint("0.1 |> f() |> match(x)", linter)
+  expect_no_lint("0.1 |> f(match(x, y))", linter)
   expect_lint("x %>% match(., c(0.1), 0)", "tolerance-based lookup", linter)
   expect_lint("x |> match(c(0.1, 0.2), 0)", "tolerance-based lookup", linter)
   expect_lint("match(nomatch = 0, x, c(0.1))", "tolerance-based lookup", linter)
@@ -52,6 +68,13 @@ test_that("match checks only the values being compared", {
   expect_lint("match(tab = y, 0.1, 0)", "tolerance-based lookup", linter)
   expect_lint("x %in% c(0.1, 0.2)", "tolerance-based lookup", linter)
   expect_lint("x == 0.3", rex::rex("abs(x - y) < eps"), linter)
+})
+
+test_that("match checks the argument indicated by the native pipe placeholder", {
+  skip_if(getRversion() < "4.2.0")
+  linter <- float_comparison_linter()
+  expect_lint("0.1 |> match(x, table = _)", "tolerance-based lookup", linter)
+  expect_no_lint("0.1 |> match(x, y, nomatch = _)", linter)
 })
 
 test_that("integer literals can be ignored when configured", {

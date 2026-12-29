@@ -127,25 +127,36 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
   ")
   is_numeric_xpath <- glue("boolean({non_integer_expr})")
   pipes <- setdiff(magrittr_pipes, "%$%")
-  piped_input_xpath <- glue("
-    boolean(parent::expr[
-      (preceding-sibling::PIPE and not(expr/PLACEHOLDER))
-      or (preceding-sibling::SPECIAL[{xp_text_in_table(pipes)}] and not(expr/SYMBOL[text() = '.']))
-    ])
+  pipe_lhs_xpath <- glue("
+    parent::expr[preceding-sibling::PIPE or preceding-sibling::SPECIAL[{xp_text_in_table(pipes)}]]
+      /preceding-sibling::expr[1]
   ")
 
   # Only x and table are compared. A numeric nomatch value is a return value.
   has_numeric_input <- function(call) {
+    # Skip method calls and match functions from other packages.
+    if (xml_find_lgl_(call, "boolean(OP-DOLLAR or OP-AT or SYMBOL_PACKAGE[text() != 'base'])")) {
+      return(FALSE)
+    }
+
     call_args <- xml_find_all_(call, "following-sibling::expr")
     arg_names <- get_r_string(
       call_args,
       "preceding-sibling::*[not(self::COMMENT)][1][self::EQ_SUB]/preceding-sibling::*[not(self::COMMENT)][1]"
     )
     named_input <- pmatch(arg_names, c("x", "table"), nomatch = 0L) > 0L
-    piped <- xml_find_lgl_(call, piped_input_xpath)
-    n_positional <- 2L - sum(named_input) - piped
+    # A placeholder gives the piped value an explicit argument position.
+    pipe_lhs <- xml_find_all_(call, pipe_lhs_xpath)
+    placeholder <- xml_find_lgl_(call_args, "boolean(PLACEHOLDER or SYMBOL[text() = '.'])")
+    implicit_input <- length(pipe_lhs) > 0L && !any(placeholder)
+    n_positional <- 2L - sum(named_input) - implicit_input
     positional <- is.na(arg_names) & cumsum(is.na(arg_names)) <= n_positional
-    any(xml_find_lgl_(call_args[named_input | positional], is_numeric_xpath))
+    inputs <- named_input | positional
+    piped_input <- implicit_input || any(placeholder & inputs)
+    if (piped_input && any(xml_find_lgl_(pipe_lhs, is_numeric_xpath))) {
+      return(TRUE)
+    }
+    any(xml_find_lgl_(call_args[inputs], is_numeric_xpath))
   }
 
   Linter(linter_level = "expression", function(source_expression) {
