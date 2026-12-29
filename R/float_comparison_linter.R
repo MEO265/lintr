@@ -64,12 +64,11 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     "
   }
 
+  excluded_constants <- xp_text_in_table(c("TRUE", "FALSE", "Inf", "NaN"))
   non_integer_const <- glue("
     NUM_CONST[
       not(starts-with(text(), 'NA'))
-      and not(text() = 'TRUE')
-      and not(text() = 'FALSE')
-      and not(text() = 'Inf' or text() = 'NaN')
+      and not({excluded_constants})
       and not(substring(text(), string-length(text())) = 'L')
       {integer_literal_filter}
     ]
@@ -86,27 +85,18 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     and expr[2][{numeric_literal}]
   ")
 
-  literal_or_division <- glue("
-    {non_integer_const}
-    or ({non_integer_division})
-  ")
-
-  base_non_integer_expr <- glue("
-    {literal_or_division}
-    or (({wrapper}) and expr[{literal_or_division}])
-    or (({wrapper}) and expr[{wrapper}]/expr[{literal_or_division}])
-  ")
-
-  non_integer_c_call <- glue("
-    expr[1][SYMBOL_FUNCTION_CALL[text() = 'c']]
-    and expr[{base_non_integer_expr}]
-  ")
-
+  # Check the operand itself or the direct arguments of c(). Follow only signs and
+  # parentheses to reach the literal, including a sign around a parenthesized fraction.
+  operands <- "self::expr | expr[1][SYMBOL_FUNCTION_CALL[text() = 'c']]/following-sibling::expr"
   non_integer_expr <- glue("
-    {base_non_integer_expr}
-    or (
-      {non_integer_c_call}
-    )
+    (
+      {operands}
+      | ({operands})[{wrapper}]/expr
+      | ({operands})[{wrapper}]/expr[{wrapper}]/expr
+    )[
+      {non_integer_const}
+      or ({non_integer_division})
+    ]
   ")
 
   exact_comparisons <- infix_metadata$xml_tag[infix_metadata$string_value %in% c("==", "!=")]
@@ -132,7 +122,7 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     call_args <- xml_find_all_(call, "following-sibling::expr")
     arg_names <- get_r_string(
       call_args,
-      "preceding-sibling::*[not(self::COMMENT)][1][self::EQ_SUB]/preceding-sibling::*[not(self::COMMENT)][1]"
+      "preceding-sibling::*[not(self::COMMENT)][2][self::SYMBOL_SUB or self::STR_CONST]"
     )
     named_input <- pmatch(arg_names, c("x", "table"), nomatch = 0L) > 0L
     # A placeholder gives the piped value an explicit argument position.

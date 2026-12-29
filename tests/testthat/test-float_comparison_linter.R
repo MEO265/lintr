@@ -112,6 +112,15 @@ test_that("match checks only the values being compared", {
   expect_lint("x |> match(c(0.1, 0.2), 0)", "tolerance-based lookup", linter)
   expect_lint("match(nomatch = 0, x, c(0.1))", "tolerance-based lookup", linter)
   expect_lint('base::match("table" = 0.1, x = y)', "tolerance-based lookup", linter)
+  expect_no_lint('match(x, "nomatch" = 0.1, table = y)', linter)
+  expect_lint(
+    trim_some("
+      match(x, table = # lookup values
+        0.1)
+    "),
+    "tolerance-based lookup",
+    linter
+  )
   expect_lint("match(tab = y, 0.1, 0)", "tolerance-based lookup", linter)
   expect_lint("x %in% c(0.1, 0.2)", "tolerance-based lookup", linter)
   expect_lint("x == 0.3", rex::rex("abs(x - y) < eps"), linter)
