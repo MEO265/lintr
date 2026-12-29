@@ -319,6 +319,14 @@ test_that("replacement calls are ignored but their assigned values are checked",
   expect_no_lint("base::log(1 + x) = 1", linter)
   expect_no_lint("1 -> stats::qnorm(1 - p)", linter)
   expect_lint("log(1 + x) <- exp(x) - 1", "expm1", linter)
+  expect_lint("log(1 + x) <- log(1 + y)", rex::rex("log1p(y)"), linter)
+})
+
+test_that("only binary subtraction and division produce arithmetic suggestions", {
+  linter <- numerical_stability_linter()
+  expect_no_lint("-exp(x)", linter)
+  expect_no_lint("-(x - y) / z", linter)
+  expect_lint("-(exp(x) - 1)", "expm1", linter)
 })
 
 test_that("a piped input changes the position of explicit arguments", {

@@ -90,13 +90,32 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
   probability_names <- c(paste0("p", distributions), "ptukey")
   quantile_names <- c(paste0("q", distributions), "qtukey")
   call_names <- c("log", quantile_names)
+  operator_names <- c("exp", probability_names)
+  trigger_funs <- c(call_names, operator_names)
+
   # A pipe can supply an argument that is missing from the call in the parse tree.
-  xpath <- glue("
-    //expr[
-      OP-MINUS or OP-SLASH
-      or expr/SYMBOL_FUNCTION_CALL[{xp_text_in_table(call_names)}]
-    ][not(preceding-sibling::PIPE or preceding-sibling::SPECIAL[{xp_text_in_table(magrittr_pipes)}])]
+  call_xpath <- glue("
+    parent::expr[
+      not(preceding-sibling::PIPE or preceding-sibling::SPECIAL[{xp_text_in_table(magrittr_pipes)}])
+    ]
   ")
+  operator_xpath <- "
+    //OP-MINUS[preceding-sibling::expr]/parent::expr
+    | //OP-SLASH/parent::expr
+  "
+
+  signatures <- with_namespace_cache("numerical_stability_signatures", {
+    definitions <- c(
+      mget(c("log", "exp", "abs", "beta", "gamma", "factorial", "choose"), asNamespace("base")),
+      mget(c(density_names, probability_names, quantile_names), asNamespace("stats"))
+    )
+    lapply(definitions, function(definition) {
+      if (is.primitive(definition)) definition <- args(definition)
+      required <- names(which(vapply(formals(definition), identical, logical(1L), quote(expr = ))))
+      # Central F/t distributions omit ncp.
+      list(definition = definition, required = setdiff(required, "ncp"))
+    })
+  })
 
   component_paths <- function(node) {
     vapply(xml_find_all_(node, "expr"), function(component) {
@@ -130,24 +149,18 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     invalid <- vapply(actual, identical, logical(1L), quote(expr = )) |
       vapply(actual, identical, logical(1L), quote(...))
     if (any(invalid)) return(NULL)
-    definition <- get(name, envir = asNamespace(package), inherits = FALSE)
-    if (is.primitive(definition)) {
-      definition <- args(definition)
-    }
+    call_signature <- signatures[[name]]
     # Partially named arguments are supported even when their warnings are fatal.
     matched <- tryCatch(
-      suppressWarnings(match.call(definition, expr, expand.dots = FALSE, envir = baseenv())),
+      suppressWarnings(match.call(call_signature$definition, expr, expand.dots = FALSE, envir = baseenv())),
       error = function(e) NULL
     )
     if (is.null(matched)) return(NULL)
     arguments <- as.list(matched)[-1L]
-    required <- names(which(vapply(formals(definition), identical, logical(1L), quote(expr = ))))
-    if (package == "stats") {
-      # Central F/t distributions omit ncp; negative binomial calls supply prob OR mu.
-      required <- setdiff(required, "ncp")
-      if (endsWith(name, "nbinom") && any(c("prob", "mu") %in% names(arguments))) {
-        required <- setdiff(required, c("prob", "mu"))
-      }
+    required <- call_signature$required
+    # Negative binomial calls supply prob OR mu.
+    if (endsWith(name, "nbinom") && any(c("prob", "mu") %in% names(arguments))) {
+      required <- setdiff(required, c("prob", "mu"))
     }
     if (!all(required %in% names(arguments))) return(NULL)
     arguments
@@ -259,7 +272,9 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     }
     replacement <- quantile_call(expr)
     if (!is.null(replacement)) return(suggest(replacement))
-    if (assume_real(expr)) return(real_replacement(expr))
+    if (!assume_real_numeric) return(NULL)
+    replacement <- real_replacement(expr)
+    if (!is.null(replacement) && !has_complex(expr)) return(suggest(replacement))
     NULL
   }
 
@@ -284,21 +299,16 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     if (!is.null(density_call)) return(suggest(density_call))
     special <- special_log(expr)
     if (!is.null(special)) return(special)
-    if (assume_real(expr)) {
-      replacement <- real_log(expr)
-      if (!is.null(replacement)) return(suggest(replacement))
-      if (include_heuristics && is_log_sum_exp(expr)) {
-        return(paste(
-          "Consider a stable log-sum-exp implementation such as matrixStats::logSumExp();",
-          "check empty inputs, missing values, and infinite values before replacing."
-        ))
-      }
+    if (!assume_real_numeric) return(NULL)
+    replacement <- real_log(expr)
+    if (!is.null(replacement) && !has_complex(expr)) return(suggest(replacement))
+    if (include_heuristics && is_log_sum_exp(expr) && !has_complex(expr)) {
+      return(paste(
+        "Consider a stable log-sum-exp implementation such as matrixStats::logSumExp();",
+        "check empty inputs, missing values, and infinite values before replacing."
+      ))
     }
     NULL
-  }
-
-  assume_real <- function(expr) {
-    assume_real_numeric && !has_complex(expr)
   }
 
   log_density_call <- function(expr) {
@@ -346,19 +356,19 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
 
   real_replacement <- function(expr) {
     replacement <- expm1_call(expr)
-    if (!is.null(replacement)) return(suggest(replacement))
+    if (!is.null(replacement)) return(replacement)
     if (!is_operator(expr, "/")) return(NULL)
     denominator <- unit_offset(expr[[3L]])
     arguments <- match_call(denominator, "exp")
     if (is.null(arguments)) return(NULL)
     exponent <- unwrap(arguments$x)
     if (is_one(expr[[2L]])) {
-      return(suggest(call("plogis", negate(exponent))))
+      return(call("plogis", negate(exponent)))
     }
     numerator <- match_call(expr[[2L]], "exp")
     if (is.null(numerator)) return(NULL)
     if (same_value(numerator$x, exponent)) {
-      return(suggest(call("plogis", exponent)))
+      return(call("plogis", exponent))
     }
     NULL
   }
@@ -402,13 +412,20 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
   }
 
   Linter(linter_level = "expression", function(source_expression) {
-    candidates <- xml_find_all_(source_expression$xml_parsed_content, xpath)
+    # The call cache indexes setters under their replacement names, e.g. log<-.
+    calls <- source_expression$xml_find_function_calls(trigger_funs, keep_names = TRUE)
+    if (length(calls) == 0L) return(list())
+    candidates <- xml_find_all_(calls[names(calls) %in% call_names], call_xpath)
+    if (any(names(calls) %in% operator_names)) {
+      # Visit calls first so log(1 - pnorm(x)) suppresses the inner subtraction.
+      operators <- xml_find_all_(source_expression$xml_parsed_content, operator_xpath)
+      candidates <- combine_nodesets(candidates, operators)
+    }
     covered_paths <- character()
     lints <- list()
     for (node in candidates) {
       # Report a combined replacement once, rather than also linting its parts.
       if (xml2::xml_path(node) %in% covered_paths) next
-      if (xp_is_setter_call(xml_find_first_(node, "expr"))) next
       expr <- xml2lang(node)
       lint_message <- replacement_for(expr)
       if (is.null(lint_message)) next
