@@ -120,16 +120,17 @@ decimal_fraction_linter <- function() {
     if (decimal_factor$negative) {
       numerator <- -numerator
     }
+    if (numerator == -1L) {
+      other <- call("-", other)
+    }
     replacement <- deparse1(other)
     # Multiply in double precision to avoid overflowing integer inputs.
-    if (numerator != 1L) {
-      replacement <- sprintf("%s * %d.0", replacement, numerator)
-      if (denominator != 1L) {
-        replacement <- sprintf("(%s)", replacement)
-      }
-    }
-    if (denominator != 1L) {
+    if (abs(numerator) == 1L) {
       replacement <- sprintf("%s / %dL", replacement, denominator)
+    } else if (denominator == 1L) {
+      replacement <- sprintf("%s * %d.0", replacement, numerator)
+    } else {
+      replacement <- sprintf("(%s * %d.0) / %d.0", replacement, numerator, denominator)
     }
     name <- get_r_string(fun, "SYMBOL_FUNCTION_CALL")
     if (xml_find_lgl_(fun, "boolean(SYMBOL_PACKAGE)")) {

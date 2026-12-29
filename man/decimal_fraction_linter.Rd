@@ -29,7 +29,7 @@ lint(
 
 # okay
 lint(
-  text = "as.integer((x * 7.0) / 50L)",
+  text = "as.integer((x * 7.0) / 50.0)",
   linters = decimal_fraction_linter()
 )
 
