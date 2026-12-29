@@ -13,9 +13,9 @@ numerical_stability_linter(
 \item{assume_real_numeric}{Logical, default \code{TRUE}. Assume that unknown
 inputs to arithmetic, \code{log()}, and \code{exp()} are ordinary real numeric
 vectors. Set to \code{FALSE} to disable the \code{log1p()}, \code{expm1()}, \code{plogis()},
-and \code{qlogis()} rules. Explicit complex literals are always excluded from
-these rules. This is relevant to R versions before 4.6.0, where \code{log1p()}
-and \code{expm1()} do not support complex inputs, and to class-specific methods.}
+and \code{qlogis()} rules and the log-sum-exp heuristic. These checks skip
+explicit complex inputs. In particular, \code{log1p()} and \code{expm1()} do not
+support complex numbers.}
 
 \item{include_heuristics}{Logical, default \code{FALSE}. Also report log-sum-exp
 expressions and direct logarithms of \code{gamma()}, \code{factorial()}, and

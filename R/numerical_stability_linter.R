@@ -7,9 +7,9 @@
 #' @param assume_real_numeric Logical, default `TRUE`. Assume that unknown
 #'   inputs to arithmetic, `log()`, and `exp()` are ordinary real numeric
 #'   vectors. Set to `FALSE` to disable the `log1p()`, `expm1()`, `plogis()`,
-#'   and `qlogis()` rules. Explicit complex literals are always excluded from
-#'   these rules. This is relevant to R versions before 4.6.0, where `log1p()`
-#'   and `expm1()` do not support complex inputs, and to class-specific methods.
+#'   and `qlogis()` rules and the log-sum-exp heuristic. These checks skip
+#'   explicit complex inputs. In particular, `log1p()` and `expm1()` do not
+#'   support complex numbers.
 #' @param include_heuristics Logical, default `FALSE`. Also report log-sum-exp
 #'   expressions and direct logarithms of `gamma()`, `factorial()`, and
 #'   `choose()`. These hints require reviewing the domain of the inputs;
@@ -74,10 +74,12 @@
 #' @seealso [linters] for a complete list of linters available in lintr.
 #' @export
 numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuristics = FALSE) {
-  stopifnot(
-    is.logical(assume_real_numeric), length(assume_real_numeric) == 1L, !is.na(assume_real_numeric),
-    is.logical(include_heuristics), length(include_heuristics) == 1L, !is.na(include_heuristics)
-  )
+  if (!is_true_false(assume_real_numeric)) {
+    cli_abort("{.arg assume_real_numeric} must be TRUE or FALSE.")
+  }
+  if (!is_true_false(include_heuristics)) {
+    cli_abort("{.arg include_heuristics} must be TRUE or FALSE.")
+  }
 
   distributions <- c(
     "beta", "binom", "cauchy", "chisq", "exp", "f", "gamma", "geom", "hyper",
@@ -310,12 +312,12 @@ stability_log_replacement <- function(expr, assume_real_numeric, include_heurist
   if (stability_assume_real(expr, assume_real_numeric)) {
     replacement <- stability_real_log(expr)
     if (!is.null(replacement)) return(stability_suggest(replacement))
-  }
-  if (include_heuristics && stability_log_sum_exp(expr)) {
-    return(paste(
-      "Consider a stable log-sum-exp implementation such as matrixStats::logSumExp();",
-      "check empty inputs, missing values, and infinite values before replacing."
-    ))
+    if (include_heuristics && stability_log_sum_exp(expr)) {
+      return(paste(
+        "Consider a stable log-sum-exp implementation such as matrixStats::logSumExp();",
+        "check empty inputs, missing values, and infinite values before replacing."
+      ))
+    }
   }
   NULL
 }

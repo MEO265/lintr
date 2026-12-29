@@ -133,6 +133,17 @@ test_that("the log-sum-exp heuristic skips other aggregations and sums with extr
   expect_no_lint("log(sum(values = exp(x)))", linter)
 })
 
+test_that("log-sum-exp requires real inputs even with heuristics enabled", {
+  linter <- numerical_stability_linter(include_heuristics = TRUE)
+  expect_no_lint("log(sum(exp(1i)))", linter)
+  expect_no_lint("log(exp(x) + exp(as.complex(y)))", linter)
+
+  linter <- numerical_stability_linter(assume_real_numeric = FALSE, include_heuristics = TRUE)
+  expect_no_lint("log(sum(exp(x)))", linter)
+  expect_no_lint("log(exp(a) + exp(b))", linter)
+  expect_lint("log(gamma(x))", "lgamma", linter)
+})
+
 test_that("configuration separates real numeric assumptions and heuristics", {
   linter <- numerical_stability_linter(assume_real_numeric = FALSE)
   for (code in c("log(1 + x)", "exp(x) - 1", "1 / (1 + exp(-x))", "log(p / (1 - p))")) {
@@ -148,8 +159,8 @@ test_that("configuration separates real numeric assumptions and heuristics", {
     )
   }
   for (invalid in list(NULL, NA, c(TRUE, FALSE), 1L, "yes")) {
-    expect_error(numerical_stability_linter(assume_real_numeric = invalid))
-    expect_error(numerical_stability_linter(include_heuristics = invalid))
+    expect_error(numerical_stability_linter(assume_real_numeric = invalid), "assume_real_numeric.*TRUE or FALSE")
+    expect_error(numerical_stability_linter(include_heuristics = invalid), "include_heuristics.*TRUE or FALSE")
   }
 })
 
