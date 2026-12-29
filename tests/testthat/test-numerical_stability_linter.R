@@ -174,6 +174,15 @@ test_that("comments, parentheses, nesting, and positions are handled", {
   expect_lint("x |> (function(y) log(1 + y))()", "log1p", linter)
 })
 
+test_that("replacement calls are ignored but their assigned values are checked", {
+  linter <- numerical_stability_linter()
+  expect_no_lint("log(1 + x) <- 1", linter)
+  expect_no_lint("qnorm(1 - p) <- 1", linter)
+  expect_no_lint("base::log(1 + x) = 1", linter)
+  expect_no_lint("1 -> stats::qnorm(1 - p)", linter)
+  expect_lint("log(1 + x) <- exp(x) - 1", "expm1", linter)
+})
+
 test_that("a piped input changes the position of explicit arguments", {
   linter <- numerical_stability_linter()
   expect_no_lint("x |> log(1 + b)", linter)

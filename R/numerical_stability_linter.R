@@ -102,6 +102,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     for (node in candidates) {
       # Report a combined replacement once, rather than also linting its parts.
       if (xml2::xml_path(node) %in% covered_paths) next
+      if (xp_is_setter_call(xml_find_first_(node, "expr"))) next
       expr <- xml2lang(node)
       lint_message <- stability_replacement(
         expr, assume_real_numeric, include_heuristics,
