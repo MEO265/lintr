@@ -171,7 +171,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
       if (is_one(expr[[3L]])) return(expr[[2L]])
     }
     if (subtract && is_operator(expr, "-") && is_one(expr[[2L]])) {
-      return(call("-", call("(", expr[[3L]])))
+      return(negate(expr[[3L]]))
     }
     NULL
   }
@@ -199,8 +199,22 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     paste0("Use ", suggestion, " for better numerical stability.")
   }
 
-  new_call <- function(name, arguments, package = NULL) {
-    call_head <- if (is.null(package)) as.name(name) else call("::", as.name(package), as.name(name))
+  new_call <- function(name, arguments, original) {
+    original <- unwrap(original)
+    call_head <- original[[1L]]
+    if (is.call(call_head)) {
+      call_head[[3L]] <- as.name(name)
+    } else {
+      call_head <- as.name(name)
+    }
+
+    # Keep the matched names when the caller supplied arguments out of order.
+    # For positional calls, name only the flags that explain the replacement.
+    if (is.null(names(original))) {
+      names(arguments)[!names(arguments) %in% c("log", "log.p", "lower.tail")] <- ""
+    } else if (names(original)[2L] == "" && names(arguments)[1L] %in% c("x", "q", "p")) {
+      names(arguments)[1L] <- ""
+    }
     as.call(c(list(call_head), arguments))
   }
 
@@ -222,7 +236,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
       arguments$lower.tail <- !lower
     }
     if (logarithm) arguments$log.p <- TRUE
-    new_call(name, arguments, "stats")
+    new_call(name, arguments, expr)
   }
 
   complement_arg <- function(expr) {
@@ -259,7 +273,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     if (is.null(probability) || is.na(lower)) return(NULL)
     arguments$p <- probability
     arguments$lower.tail <- !lower
-    new_call(name, arguments, "stats")
+    new_call(name, arguments, expr)
   }
 
   log_replacement <- function(expr) {
@@ -293,7 +307,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     arguments <- match_call(expr, name, "stats")
     if (is.null(arguments) || !identical(logical_flag(arguments, "log", FALSE), FALSE)) return(NULL)
     arguments$log <- TRUE
-    new_call(name, arguments, "stats")
+    new_call(name, arguments, expr)
   }
 
   real_log <- function(expr) {
@@ -303,7 +317,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     probability <- unwrap(expr[[2L]])
     other <- complement_arg(expr[[3L]])
     if (same_value(other, probability)) {
-      return(new_call("qlogis", list(probability), "stats"))
+      return(call("qlogis", probability))
     }
     NULL
   }
@@ -318,7 +332,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     if (is.null(arguments)) return(NULL)
     conditional <- name != "beta" && is.null(absolute)
     if (conditional && !include_heuristics) return(NULL)
-    replacement <- new_call(replacements[[name]], arguments)
+    replacement <- new_call(replacements[[name]], arguments, inner)
     if (conditional) {
       suggestion <- suggestion_text(replacement)
       if (is.null(suggestion)) return(NULL)
@@ -339,12 +353,12 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     if (is.null(arguments)) return(NULL)
     exponent <- unwrap(arguments$x)
     if (is_one(expr[[2L]])) {
-      return(suggest(new_call("plogis", list(negate(exponent)), "stats")))
+      return(suggest(call("plogis", negate(exponent))))
     }
     numerator <- match_call(expr[[2L]], "exp")
     if (is.null(numerator)) return(NULL)
     if (same_value(numerator$x, exponent)) {
-      return(suggest(new_call("plogis", list(exponent), "stats")))
+      return(suggest(call("plogis", exponent)))
     }
     NULL
   }
@@ -355,7 +369,9 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
   }
 
   negate <- function(expr) {
+    expr <- unwrap(expr)
     if (is_operator(expr, "-", 1L)) return(expr[[2L]])
+    if (is.symbol(expr) || is.numeric(expr)) return(call("-", expr))
     call("-", call("(", expr))
   }
 

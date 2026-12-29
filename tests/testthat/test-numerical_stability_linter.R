@@ -1,6 +1,10 @@
 patrick::with_parameters_test_that(
   "stable arithmetic replacements handle equivalent syntax for {input}",
-  expect_lint(input, rex::rex(expected), numerical_stability_linter()),
+  expect_lint(
+    input,
+    rex::rex(start, "Use ", expected, " for better numerical stability.", end),
+    numerical_stability_linter()
+  ),
   .cases = tibble::tribble(
     ~input,                                      ~expected,
     "log(1 + x)",                               "log1p(x)",
@@ -8,31 +12,37 @@ patrick::with_parameters_test_that(
     "base::log(x = (1e0 + (x)))",               "log1p((x))",
     "base:::log(0x1 + x)",                      "log1p(x)",
     "log(+1 + x)",                              "log1p(x)",
-    "log(1 - (x + y))",                         "log1p(-((x + y)))",
+    "log(1 - x)",                               "log1p(-x)",
+    "log(1 - (x + y))",                         "log1p(-(x + y))",
     "exp(x) - 1",                               "expm1(x)",
     "(base::exp(x = x + y)) - (1.0)",           "expm1(x + y)",
     "1L - exp(x)",                              "-expm1(x)",
-    "1 / (1 + exp(-x))",                        "stats::plogis(x)",
-    "1 / (base::exp(-(x + y)) + 1)",            "stats::plogis((x + y))",
-    "1 / (1 + exp(x + y))",                     "stats::plogis(-(x + y))",
-    "exp(x) / (1 + exp(x))",                    "stats::plogis(x)",
-    "base::exp(x = (x)) / (base::exp(x) + 1L)", "stats::plogis(x)",
-    "log(p / (1 - p))",                         "stats::qlogis(p)",
-    "log((p) / (1 - (p)))",                     "stats::qlogis(p)"
+    "1 / (1 + exp(-x))",                        "plogis(x)",
+    "1 / (1 + exp(x))",                         "plogis(-x)",
+    "1 / (base::exp(-(x + y)) + 1)",            "plogis((x + y))",
+    "1 / (1 + exp(x + y))",                     "plogis(-(x + y))",
+    "exp(x) / (1 + exp(x))",                    "plogis(x)",
+    "base::exp(x = (x)) / (base::exp(x) + 1L)", "plogis(x)",
+    "log(p / (1 - p))",                         "qlogis(p)",
+    "log((p) / (1 - (p)))",                     "qlogis(p)"
   )
 )
 
 patrick::with_parameters_test_that(
   "special logarithmic functions respect signs and argument matching for {input}",
-  expect_lint(input, rex::rex(expected), numerical_stability_linter()),
+  expect_lint(
+    input,
+    rex::rex(start, "Use ", expected, " for better numerical stability.", end),
+    numerical_stability_linter()
+  ),
   .cases = tibble::tribble(
     ~input,                                 ~expected,
-    "log(beta(a, b))",                     "lbeta(a = a, b = b)",
-    "base::log(base::beta(b = y, a = x))", "lbeta(a = x, b = y)",
+    "log(beta(a, b))",                     "lbeta(a, b)",
+    "base::log(base::beta(b = y, a = x))", "base::lbeta(a = x, b = y)",
     "log(beta(a, a = b))",                 "lbeta(a = b, b = a)",
-    "log(abs(gamma(x)))",                  "lgamma(x = x)",
-    "log(base::abs(base::factorial(x)))",  "lfactorial(x = x)",
-    "log(abs(choose(n, k)))",              "lchoose(n = n, k = k)"
+    "log(abs(gamma(x)))",                  "lgamma(x)",
+    "log(base::abs(base::factorial(x)))",  "base::lfactorial(x)",
+    "log(abs(choose(n, k)))",              "lchoose(n, k)"
   )
 )
 
@@ -51,24 +61,31 @@ patrick::with_parameters_test_that(
 
 patrick::with_parameters_test_that(
   "density and probability replacements preserve matched arguments for {input}",
-  expect_lint(input, rex::rex(expected), numerical_stability_linter()),
+  expect_lint(
+    input,
+    rex::rex(start, "Use ", expected, " for better numerical stability.", end),
+    numerical_stability_linter()
+  ),
   .cases = tibble::tribble(
     ~input,                                                 ~expected,
-    "log(dnorm(x))",                                       "stats::dnorm(x = x, log = TRUE)",
-    "log(stats::dnorm(x, 2, 3, FALSE))",                   "stats::dnorm(x = x, mean = 2, sd = 3, log = TRUE)",
-    "log(dnorm(sd = 3, x = x, log = FALSE, mean = 2))",    "stats::dnorm(x = x, mean = 2, sd = 3, log = TRUE)",
-    "log(dgamma(x, shape = a, scale = s))",                "stats::dgamma(x = x, shape = a, scale = s, log = TRUE)",
-    "log(dnbinom(x, size = s, mu = m))",                   "stats::dnbinom(x = x, size = s, mu = m, log = TRUE)",
-    "log(pnorm(x))",                                       "stats::pnorm(q = x, log.p = TRUE)",
-    "log(pnorm(x, 0, 1, FALSE, FALSE))",                   "stats::pnorm(q = x, mean = 0, sd = 1, lower.tail = FALSE, log.p = TRUE)",
-    "1 - pnorm(x)",                                        "stats::pnorm(q = x, lower.tail = FALSE)",
+    "log(dnorm(x))",                                       "dnorm(x, log = TRUE)",
+    "log(stats::dnorm(x))",                                "stats::dnorm(x, log = TRUE)",
+    "log(stats::dnorm(x, 2, 3, FALSE))",                   "stats::dnorm(x, 2, 3, log = TRUE)",
+    "log(dnorm(sd = 3, x = x, log = FALSE, mean = 2))",    "dnorm(x = x, mean = 2, sd = 3, log = TRUE)",
+    "log(dgamma(x, shape = a, scale = s))",                "dgamma(x, shape = a, scale = s, log = TRUE)",
+    "log(dnbinom(x, size = s, mu = m))",                   "dnbinom(x, size = s, mu = m, log = TRUE)",
+    "log(pnorm(x))",                                       "pnorm(x, log.p = TRUE)",
+    "log(1 - stats::pnorm(x))",                            "stats::pnorm(x, lower.tail = FALSE, log.p = TRUE)",
+    "log(pnorm(x, 0, 1, FALSE, FALSE))",                   "pnorm(x, 0, 1, lower.tail = FALSE, log.p = TRUE)",
+    "1 - pnorm(x)",                                        "pnorm(x, lower.tail = FALSE)",
     "1 - stats::pnorm(q = x, lower = FALSE)",              "stats::pnorm(q = x, lower.tail = TRUE)",
-    "log(1 - pnorm(x))",                                   "stats::pnorm(q = x, lower.tail = FALSE, log.p = TRUE)",
-    "log((1 - pnorm(x, lower.tail = FALSE)))",             "stats::pnorm(q = x, lower.tail = TRUE, log.p = TRUE)",
-    "qnorm(1 - p)",                                        "stats::qnorm(p = p, lower.tail = FALSE)",
+    "log(1 - pnorm(x))",                                   "pnorm(x, lower.tail = FALSE, log.p = TRUE)",
+    "1 - pnorm(x, lower.tail = FALSE)",                    "pnorm(x, lower.tail = TRUE)",
+    "log((1 - pnorm(x, lower.tail = FALSE)))",             "pnorm(x, lower.tail = TRUE, log.p = TRUE)",
+    "qnorm(1 - p)",                                        "qnorm(p, lower.tail = FALSE)",
     "stats::qnorm(sd = s, p = 1 - p, lower.tail = FALSE)", "stats::qnorm(p = p, sd = s, lower.tail = TRUE)",
-    "qnorm(1 - p, 2, 3, FALSE, FALSE)",                    "stats::qnorm(p = p, mean = 2, sd = 3, lower.tail = TRUE, log.p = FALSE)",
-    "qgamma(1 - p, shape = a, scale = s)",                 "stats::qgamma(p = p, shape = a, scale = s, lower.tail = FALSE)"
+    "qnorm(1 - p, 2, 3, FALSE, FALSE)",                    "qnorm(p, 2, 3, lower.tail = TRUE, log.p = FALSE)",
+    "qgamma(1 - p, shape = a, scale = s)",                 "qgamma(p, shape = a, scale = s, lower.tail = FALSE)"
   )
 )
 
