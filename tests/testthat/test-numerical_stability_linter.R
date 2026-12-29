@@ -184,9 +184,11 @@ test_that("pipe placeholders are not parsed as standalone expressions", {
   skip_unless_r(">= 4.2.0")
   expect_no_lint("x |> log(x = _)", numerical_stability_linter())
   expect_no_lint("x |> qnorm(p = _)", numerical_stability_linter())
+  expect_lint("log(1 + (x |> log(x = _)))", "log1p", numerical_stability_linter())
 })
 
 test_that("a multiline block still allows lints on nested expressions", {
+  expect_no_lint("log(1 + { y <- x; y })", numerical_stability_linter())
   expect_lint(
     trim_some("
       log(1 + {

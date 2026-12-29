@@ -102,9 +102,7 @@ numerical_stability_linter <- function(assume_real_numeric = TRUE, include_heuri
     for (node in candidates) {
       # Report a combined replacement once, rather than also linting its parts.
       if (xml2::xml_path(node) %in% covered_paths) next
-      # Some subexpressions (e.g. pipe placeholders) cannot be parsed in isolation.
-      expr <- tryCatch(xml2lang(node), error = function(e) NULL)
-      if (is.null(expr)) next
+      expr <- xml2lang(node)
       lint_message <- stability_replacement(
         expr, assume_real_numeric, include_heuristics,
         density_names, probability_names, quantile_names
@@ -217,10 +215,17 @@ stability_has_complex <- function(expr) {
 
 stability_text <- function(expr) {
   # A probability just below 1 must not round to 1 in the suggestion.
-  deparse1(expr, control = c("keepNA", "keepInteger", "niceNames", "digits17"))
+  lines <- deparse(expr, width.cutoff = 500L, control = c("keepNA", "keepInteger", "niceNames", "digits17"))
+  # Joining the lines of a block with spaces can lose statement separators.
+  if (length(lines) != 1L) return(NULL)
+  lines
 }
 
-stability_suggest <- function(expr) paste0("Use ", stability_text(expr), " for better numerical stability.")
+stability_suggest <- function(expr) {
+  suggestion <- stability_text(expr)
+  if (is.null(suggestion)) return(NULL)
+  paste0("Use ", suggestion, " for better numerical stability.")
+}
 
 stability_new_call <- function(name, arguments, package = NULL) {
   call_head <- if (is.null(package)) as.name(name) else call("::", as.name(package), as.name(name))
@@ -351,8 +356,10 @@ stability_special_log <- function(expr, include_heuristics) {
   if (conditional && !include_heuristics) return(NULL)
   replacement <- stability_new_call(replacements[[name]], arguments)
   if (conditional) {
+    suggestion <- stability_text(replacement)
+    if (is.null(suggestion)) return(NULL)
     return(paste0(
-      "Consider ", stability_text(replacement), " only where ", name,
+      "Consider ", suggestion, " only where ", name,
       "() is non-negative; the replacement computes the logarithm of its absolute value."
     ))
   }
