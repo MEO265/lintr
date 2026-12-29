@@ -228,20 +228,62 @@ test_that("decimal_fraction_linter keeps valid expressions and skips unsupported
 
 test_that("decimal_fraction_linter suggestions avoid integer overflow", {
   x <- 1000000000L
-  msg <- lint(text = "floor(x * 0.3)", linters = decimal_fraction_linter())[[1L]]$message
+  lints <- expect_lint(
+    "floor(x * 0.3)",
+    rex::rex("Use floor((x * 3.0) / 10L) to avoid floating-point rounding."),
+    decimal_fraction_linter()
+  )
+  msg <- lints[[1L]]$message
   replacement <- sub("^Use (.*) to avoid floating-point rounding[.]$", "\\1", msg)
   expect_identical(eval(str2lang(replacement)), 300000000.0)
 })
 
-test_that("decimal_fraction_linter drops redundant integer factors in messages", {
+test_that("decimal_fraction_linter only checks base rounding calls", {
   linter <- decimal_fraction_linter()
 
-  lints <- lint(text = "as.integer(x * 0.1)", linters = linter)
-  message <- lints[[1L]]$message
-  expect_false(grepl("* 1.0)", message, fixed = TRUE))
-  expect_false(grepl("/ 1L", message, fixed = TRUE))
+  expect_lint("base::floor(x * 0.1)", rex::rex("Use base::floor(x / 10L)"), linter)
+  expect_no_lint("obj$floor(x * 0.1)", linter)
+  expect_no_lint("obj@floor(x * 0.1)", linter)
+  expect_no_lint("other::floor(x * 0.1)", linter)
+  expect_no_lint("other:::floor(x * 0.1)", linter)
+  expect_no_lint("x |> floor(y * 0.1)", linter)
+})
 
-  lints <- lint(text = "as.integer(x / 0.2)", linters = linter)
-  message <- lints[[1L]]$message
-  expect_false(grepl("/ 1L", message, fixed = TRUE))
+test_that("decimal_fraction_linter checks direct operands and unwraps the rounding argument", {
+  linter <- decimal_fraction_linter()
+
+  expect_lint("as.integer(x[1] * 0.1)", rex::rex("Use as.integer(x[1] / 10L)"), linter)
+  expect_lint("as.integer(x^2 * 0.14)", rex::rex("Use as.integer((x^2 * 7.0) / 50L)"), linter)
+  expect_lint(
+    "as.integer(sum(x, na.rm = TRUE) * 0.1)",
+    rex::rex("Use as.integer(sum(x, na.rm = TRUE) / 10L)"),
+    linter
+  )
+  expect_lint("as.integer((x * 0.1))", rex::rex("Use as.integer(x / 10L)"), linter)
+  expect_lint("(x * 0.1) |> floor()", rex::rex("Use floor(x / 10L)"), linter)
+  expect_lint("(x * 0.1) %>% floor()", rex::rex("Use floor(x / 10L)"), linter)
+  expect_no_lint("floor(x * 0.1 + y)", linter)
+  expect_no_lint("floor(x / (y * 0.1))", linter)
+})
+
+test_that("lints vectorize", {
+  expect_lint(
+    trim_some("
+      ceiling(x * 0.14)
+      floor(x * 0.5)
+      floor(y / 0.2)
+      (z * 0.1) |> floor()
+    "),
+    list(
+      list(
+        rex::rex("Use ceiling((x * 7.0) / 50L)"),
+        line_number = 1L,
+        column_number = 13L,
+        ranges = list(c(13L, 16L))
+      ),
+      list(rex::rex("Use floor(y * 5.0)"), line_number = 3L, column_number = 11L, ranges = list(c(11L, 13L))),
+      list(rex::rex("Use floor(z / 10L)"), line_number = 4L, column_number = 6L, ranges = list(c(6L, 8L)))
+    ),
+    decimal_fraction_linter()
+  )
 })

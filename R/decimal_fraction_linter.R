@@ -37,19 +37,18 @@
 # nolint next: cyclocomp_linter. Helpers in factory inflate complexity (gaborcsardi/cyclocomp#30).
 decimal_fraction_linter <- function() {
   tracked_funs <- c("as.integer", "ceiling", "floor", "trunc")
-  # Require one literal per call. For division the literal must be the divisor.
-  argument_xpath <- "parent::expr[not(OP-COMMA) and expr[2][
-      (OP-STAR or (OP-SLASH and expr[2]//NUM_CONST))
-      and count(.//NUM_CONST) = 1
-      and .//NUM_CONST[
-        contains(text(), '.')
-        or contains(translate(text(), 'E', 'e'), 'e-')
-      ]
-    ]]"
+  # For a pipe, the argument is on the left.
+  argument_xpath <- "
+    parent::expr[not(OP-COMMA or preceding-sibling::PIPE or preceding-sibling::SPECIAL[text() = '%>%'])]/expr[2]
+    | parent::expr[not(expr[2]) and preceding-sibling::PIPE]/preceding-sibling::expr[1]
+    | parent::expr[not(expr[2]) and preceding-sibling::SPECIAL[text() = '%>%']]/preceding-sibling::expr[1]
+  "
+  # Exclude methods and calls to other packages.
+  call_xpath <- "boolean(not(OP-DOLLAR or OP-AT or SYMBOL_PACKAGE[text() != 'base']))"
 
   reduced_fraction <- function(number) {
     # NUM_CONST also includes complex, hexadecimal and integer literals.
-    if (is.na(number) || grepl("[iLxX]", number)) {
+    if (grepl("[iLxX]", number)) {
       return(NULL)
     }
     split_exp <- strsplit(number, "[eE]")[[1L]]
@@ -76,103 +75,81 @@ decimal_fraction_linter <- function() {
     c(numerator = numerator %/% a, denominator = denominator %/% a)
   }
 
-  filter_decimal_fractions <- function(bad_expr, other_factor, operator, is_negative, fractions) {
-    has_fraction <- !is.na(other_factor) & vapply(fractions, Negate(is.null), logical(1L))
-    list(
-      bad_expr = bad_expr[has_fraction],
-      other_factor = other_factor[has_fraction],
-      operator = operator[has_fraction],
-      is_negative = is_negative[has_fraction],
-      fractions = fractions[has_fraction]
-    )
+  # Only direct operands can be factors. The other operand may contain
+  # constants of its own, as in x[1L] * 0.1 or sum(x, na.rm = TRUE) * 0.1.
+  signed_literal <- function(node) {
+    node <- unwrap_parens(node)
+    signed <- xml_find_lgl_(node, "boolean((OP-MINUS or OP-PLUS) and count(expr) = 1)")
+    negative <- signed && xml_find_lgl_(node, "boolean(OP-MINUS)")
+    if (signed) {
+      node <- unwrap_parens(xml_find_first_(node, "expr"))
+    }
+    list(literal = xml_find_all_(node, "NUM_CONST"), negative = negative)
   }
 
-  build_decimal_fraction_message <- function(fractions, call_names, other_factor, operator, is_negative) {
-    vapply(seq_along(fractions), function(idx) {
-      fraction <- fractions[[idx]]
-      sign_factor <- if (is_negative[[idx]]) -1L else 1L
-      numerator <- sign_factor * fraction[["numerator"]]
-      denominator <- fraction[["denominator"]]
-      if (operator[[idx]] == "OP-SLASH") {
-        numerator <- sign_factor * fraction[["denominator"]]
-        denominator <- fraction[["numerator"]]
+  suggestion <- function(fun) {
+    arguments <- xml_find_all_(fun, argument_xpath)
+    if (length(arguments) != 1L) {
+      return(NULL)
+    }
+    arg <- unwrap_parens(arguments[[1L]])
+    if (!xml_find_lgl_(arg, "boolean(OP-STAR or OP-SLASH)")) {
+      return(NULL)
+    }
+    operands <- xml_find_all_(arg, "expr")
+    factors <- lapply(operands, signed_literal)
+    is_numeric <- vapply(factors, function(x) length(x$literal), integer(1L)) > 0L
+    division <- xml_find_lgl_(arg, "boolean(OP-SLASH)")
+    if (sum(is_numeric) != 1L || (division && is_numeric[1L])) {
+      return(NULL)
+    }
+    decimal_factor <- factors[[which(is_numeric)]]
+    fraction <- reduced_fraction(xml_text(decimal_factor$literal))
+    if (is.null(fraction)) {
+      return(NULL)
+    }
+    other <- tryCatch(xml2lang(operands[[which(!is_numeric)]]), error = function(e) NULL)
+    if (is.null(other) || (is.call(other) && identical(other[[1L]], quote(`{`)))) {
+      return(NULL)
+    }
+    if (division) {
+      fraction <- rev(fraction)
+    }
+    numerator <- fraction[[1L]]
+    denominator <- fraction[[2L]]
+    if (decimal_factor$negative) {
+      numerator <- -numerator
+    }
+    replacement <- deparse1(other)
+    # Multiply in double precision to avoid overflowing integer inputs.
+    if (numerator != 1L) {
+      replacement <- sprintf("%s * %d.0", replacement, numerator)
+      if (denominator != 1L) {
+        replacement <- sprintf("(%s)", replacement)
       }
-      has_mult_part <- numerator != 1L
-      has_div_part <- denominator != 1L
-      # Keep multiplication in double precision even when the other factor is an integer.
-      mult_part <- if (has_mult_part) sprintf(" * %d.0", numerator) else ""
-      div_part <- if (has_div_part) sprintf(" / %dL", denominator) else ""
-      replacement_template <- if (has_mult_part && has_div_part) "%s((%s%s)%s)" else "%s(%s%s%s)"
-      replacement <- sprintf(
-        replacement_template,
-        call_names[[idx]],
-        other_factor[[idx]],
-        mult_part,
-        div_part
-      )
-      sprintf(
-        "Use %s to avoid floating-point rounding.",
-        replacement
-      )
-    }, character(1L))
+    }
+    if (denominator != 1L) {
+      replacement <- sprintf("%s / %dL", replacement, denominator)
+    }
+    name <- get_r_string(fun, "SYMBOL_FUNCTION_CALL")
+    if (xml_find_lgl_(fun, "boolean(SYMBOL_PACKAGE)")) {
+      name <- paste0("base::", name)
+    }
+    list(
+      literal = decimal_factor$literal,
+      message = sprintf("Use %s(%s) to avoid floating-point rounding.", name, replacement)
+    )
   }
 
   Linter(linter_level = "expression", function(source_expression) {
-    xml_calls <- source_expression$xml_find_function_calls(tracked_funs)
-    if (length(xml_calls) == 0L) {
+    calls <- source_expression$xml_find_function_calls(tracked_funs)
+    calls <- calls[xml_find_lgl_(calls, call_xpath)]
+    suggestions <- Filter(Negate(is.null), lapply(calls, suggestion))
+    if (length(suggestions) == 0L) {
       return(list())
     }
-
-    bad_expr <- xml_find_all_(xml_calls, argument_xpath)
-    if (length(bad_expr) == 0L) {
-      return(list())
-    }
-
-    bad_expr <- strip_comments_from_subtree(bad_expr)
-    arg_expr <- xml_find_all_(bad_expr, "expr[2]")
-    operands <- xml_find_all_(arg_expr, "expr")
-    is_numeric_child <- xml_find_lgl_(operands, "boolean(.//NUM_CONST)")
-    # Keep whitespace between tokens, e.g. in (if (flag) x else y).
-    other_factor <- vapply(operands[!is_numeric_child], function(node) {
-      tryCatch(deparse1(xml2lang(node)), error = function(e) NA_character_)
-    }, character(1L))
-    operator <- xml_find_chr_(arg_expr, "name(OP-STAR | OP-SLASH)")
-
-    # A number inside a function call or another calculation isn't itself the factor.
-    factors <- lapply(operands[is_numeric_child], unwrap_parens)
-    is_negative <- vapply(factors, xml_find_lgl_, logical(1L), xpath = "boolean(OP-MINUS)")
-    fractions <- lapply(factors, function(factor) {
-      if (xml_find_lgl_(factor, "boolean((OP-MINUS or OP-PLUS) and count(expr) = 1)")) {
-        factor <- unwrap_parens(xml_find_first_(factor, "expr"))
-      }
-      literal <- xml_find_first_(factor, "NUM_CONST")
-      reduced_fraction(xml_text(literal))
-    })
-    filtered <- filter_decimal_fractions(
-      bad_expr = bad_expr,
-      other_factor = other_factor,
-      operator = operator,
-      is_negative = is_negative,
-      fractions = fractions
-    )
-    if (length(filtered[["bad_expr"]]) == 0L) {
-      return(list())
-    }
-
-    call_names <- xp_call_name(filtered[["bad_expr"]], depth = 1L)
-    lint_message <- build_decimal_fraction_message(
-      fractions = filtered[["fractions"]],
-      call_names = call_names,
-      other_factor = filtered[["other_factor"]],
-      operator = filtered[["operator"]],
-      is_negative = filtered[["is_negative"]]
-    )
-
-    xml_nodes_to_lints(
-      xml_find_all_(filtered[["bad_expr"]], "expr[2]//NUM_CONST"),
-      source_expression = source_expression,
-      lint_message = lint_message,
-      type = "warning"
-    )
+    literals <- do.call(combine_nodesets, lapply(suggestions, `[[`, "literal"))
+    messages <- vapply(suggestions, `[[`, character(1L), "message")
+    xml_nodes_to_lints(literals, source_expression, messages, type = "warning")
   })
 }
