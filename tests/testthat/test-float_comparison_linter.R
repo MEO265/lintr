@@ -100,3 +100,19 @@ test_that("lint metadata points to the comparison expression", {
     linters = linter
   )
 })
+
+test_that("lints vectorize", {
+  expect_lint(
+    trim_some("{
+      x == 0.1
+      match(y, 0.2)
+      z %in% c(0.3)
+    }"),
+    list(
+      list("Avoid equality comparisons", line_number = 2L, ranges = list(c(5L, 6L))),
+      list("tolerance-based lookup", line_number = 3L, ranges = list(c(3L, 7L))),
+      list("tolerance-based lookup", line_number = 4L, ranges = list(c(5L, 8L)))
+    ),
+    float_comparison_linter()
+  )
+})
