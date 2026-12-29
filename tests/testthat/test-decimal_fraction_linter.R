@@ -83,7 +83,6 @@ test_that("decimal_fraction_linter flags negative exponent fractional literals",
 
 test_that("decimal_fraction_linter skips integer-like multipliers/divisors", {
   linter <- decimal_fraction_linter()
-  linter_exact <- decimal_fraction_linter(lint_exact_binary = TRUE)
 
   expect_no_lint("as.integer(x * 365)", linter)
   expect_no_lint("as.integer(x * 3.0)", linter)
@@ -105,45 +104,8 @@ test_that("decimal_fraction_linter skips integer-like multipliers/divisors", {
   expect_no_lint("as.integer(x / Inf)", linter)
   expect_no_lint("as.integer(0.13 / x)", linter)
   expect_no_lint("as.numeric(x * 365.25)", linter)
-  expect_lint(
-    "as.integer(0.125 * x)",
-    list(rex::rex("Use", anything, "8L", anything, "avoid floating-point rounding")),
-    linter_exact
-  )
-  expect_lint(
-    "as.integer(x * 0.5)",
-    list(rex::rex("Use", anything, "as.integer", anything, "x / 2L")),
-    linter_exact
-  )
-  expect_lint(
-    "as.integer(x / 0.25)",
-    list(rex::rex("Use", anything, "as.integer", anything, "x * 4.0)")),
-    linter_exact
-  )
-})
-
-test_that("decimal_fraction_linter respects lint_exact_binary", {
-  linter <- decimal_fraction_linter()
-  linter_exact <- decimal_fraction_linter(lint_exact_binary = TRUE)
-
-  expect_no_lint("as.integer(x * 0.5)", linter)
-  expect_lint(
-    "as.integer(x * 0.5)",
-    list(rex::rex("Use", anything, "as.integer", anything, "x / 2L")),
-    linter_exact
-  )
   expect_no_lint("as.integer(x / 0.25)", linter)
-  expect_lint(
-    "as.integer(x / 0.25)",
-    list(rex::rex("Use", anything, "as.integer", anything, "x * 4.0)")),
-    linter_exact
-  )
   expect_no_lint("as.integer(1.25 * x)", linter)
-  expect_lint(
-    "as.integer(1.25 * x)",
-    list(rex::rex("Use", anything, "5", anything, "/ 4L")),
-    linter_exact
-  )
 })
 
 test_that("decimal_fraction_linter normalizes the exponent and trailing zeros", {
@@ -153,7 +115,6 @@ test_that("decimal_fraction_linter normalizes the exponent and trailing zeros", 
   expect_lint("as.integer(x * 1.2300e0)", rex::rex("Use as.integer((x * 123.0) / 100L)"), linter)
   expect_lint("ceiling(x / .02)", rex::rex("Use ceiling(x * 50.0)"), linter)
   expect_no_lint("floor(x * 0e-3)", linter)
-  expect_no_lint("as.integer(x * 3.2e2)", decimal_fraction_linter(lint_exact_binary = TRUE))
 })
 
 test_that("decimal_fraction_linter only suggests fractions within the integer range", {
@@ -162,7 +123,6 @@ test_that("decimal_fraction_linter only suggests fractions within the integer ra
   expect_lint("floor(x * 1e-9)", rex::rex("Use floor(x / 1000000000L)"), linter)
   expect_no_lint("floor(x * 1e-10)", linter)
   expect_no_lint("floor(x * 0.3333333333)", linter)
-  expect_no_lint("floor(x * 1e-10)", decimal_fraction_linter(lint_exact_binary = TRUE))
 
   expect_lint("trunc(x * 214748364.7)", rex::rex("Use trunc((x * 2147483647.0) / 10L)"), linter)
   expect_no_lint("trunc(x * 214748364.8)", linter)

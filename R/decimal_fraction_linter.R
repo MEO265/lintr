@@ -6,8 +6,8 @@
 #' inside `as.integer()`, `ceiling()`, `floor()`, and `trunc()`.
 #' The replacement can still round, so check that it suits your inputs.
 #'
-#' @param lint_exact_binary Logical, whether to include fractions such as
-#'   `0.5` that are exactly representable in binary. Defaults to `FALSE`.
+#' Binary-exact factors such as `0.5` are skipped. The intermediate product
+#' can overflow to `Inf` even when the original result is finite.
 #'
 #' @examples
 #' # will produce lints
@@ -35,7 +35,7 @@
 #' @evalRd rd_tags("decimal_fraction_linter")
 #' @seealso [linters] for a complete list of linters available in lintr.
 #' @export
-decimal_fraction_linter <- function(lint_exact_binary = FALSE) {
+decimal_fraction_linter <- function() {
   Linter(linter_level = "expression", function(source_expression) {
     tracked_funs <- c("as.integer", "ceiling", "floor", "trunc")
     xml_calls <- source_expression$xml_find_function_calls(tracked_funs)
@@ -79,7 +79,7 @@ decimal_fraction_linter <- function(lint_exact_binary = FALSE) {
       }
       literal <- xml_find_first_(factor, "NUM_CONST")
       parts <- extract_decimal_parts(xml_text(literal))
-      if (is.null(parts) || (!lint_exact_binary && is_exact_binary_literal(parts[["fractional_part"]]))) {
+      if (is.null(parts) || is_exact_binary_literal(parts[["fractional_part"]])) {
         return(NULL)
       }
       convert_parts_to_fraction(

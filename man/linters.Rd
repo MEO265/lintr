@@ -19,11 +19,11 @@ The following tags exist:
 \itemize{
 \item{\link[=best_practices_linters]{best_practices} (70 linters)}
 \item{\link[=common_mistakes_linters]{common_mistakes} (13 linters)}
-\item{\link[=configurable_linters]{configurable} (46 linters)}
+\item{\link[=configurable_linters]{configurable} (45 linters)}
 \item{\link[=consistency_linters]{consistency} (33 linters)}
 \item{\link[=correctness_linters]{correctness} (7 linters)}
 \item{\link[=default_linters]{default} (27 linters)}
-\item{\link[=efficiency_linters]{efficiency} (32 linters)}
+\item{\link[=efficiency_linters]{efficiency} (31 linters)}
 \item{\link[=executing_linters]{executing} (6 linters)}
 \item{\link[=package_development_linters]{package_development} (16 linters)}
 \item{\link[=pkg_testthat_linters]{pkg_testthat} (14 linters)}
@@ -58,7 +58,7 @@ The following linters exist:
 \item{\code{\link{consecutive_assertion_linter}} (tags: consistency, readability, style)}
 \item{\code{\link{consecutive_mutate_linter}} (tags: configurable, consistency, efficiency, readability)}
 \item{\code{\link{cyclocomp_linter}} (tags: best_practices, configurable, readability, style)}
-\item{\code{\link{decimal_fraction_linter}} (tags: best_practices, configurable, efficiency, robustness)}
+\item{\code{\link{decimal_fraction_linter}} (tags: best_practices, robustness)}
 \item{\code{\link{download_file_linter}} (tags: best_practices, common_mistakes, portability, robustness)}
 \item{\code{\link{duplicate_argument_linter}} (tags: common_mistakes, configurable, correctness)}
 \item{\code{\link{empty_assignment_linter}} (tags: best_practices, readability)}

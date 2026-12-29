@@ -4,11 +4,7 @@
 \alias{decimal_fraction_linter}
 \title{Use reduced fractions before rounding}
 \usage{
-decimal_fraction_linter(lint_exact_binary = FALSE)
-}
-\arguments{
-\item{lint_exact_binary}{Logical, whether to include fractions such as
-\code{0.5} that are exactly representable in binary. Defaults to \code{FALSE}.}
+decimal_fraction_linter()
 }
 \description{
 Multiplication or division by a decimal literal can put a result just
@@ -16,6 +12,8 @@ across an integer boundary. For example, \code{floor(0.3 / 0.1)} returns 2,
 while \code{floor(0.3 * 10)} returns 3. This linter suggests reduced fractions
 inside \code{as.integer()}, \code{ceiling()}, \code{floor()}, and \code{trunc()}.
 The replacement can still round, so check that it suits your inputs.
+Binary-exact factors such as \code{0.5} are skipped. The intermediate product
+can overflow to \code{Inf} even when the original result is finite.
 }
 \examples{
 # will produce lints
@@ -45,5 +43,5 @@ lint(
 \link{linters} for a complete list of linters available in lintr.
 }
 \section{Tags}{
-\link[=best_practices_linters]{best_practices}, \link[=configurable_linters]{configurable}, \link[=efficiency_linters]{efficiency}, \link[=robustness_linters]{robustness}
+\link[=best_practices_linters]{best_practices}, \link[=robustness_linters]{robustness}
 }
