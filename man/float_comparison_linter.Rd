@@ -8,10 +8,11 @@ float_comparison_linter(lint_implicit_integer = TRUE)
 }
 \arguments{
 \item{lint_implicit_integer}{Logical, default \code{TRUE}. Set to \code{FALSE} to skip
-plain numeric literals like \code{3}. Fractions such as \code{1 / 10} are still checked.}
+plain numeric literals like \code{3} and \code{0x1e}. Fractions such as \code{1 / 10} are still checked.}
 }
 \description{
-Rounding can make \code{0.1 * 3 == 0.3} return \code{FALSE}. For elementwise
+Rounding can make \code{0.1 * 3 == 0.3} return \code{FALSE}. This linter checks
+\code{==}, \code{!=}, \code{\%in\%}, and \code{match()} for floating-point literals. For elementwise
 comparisons, choose a tolerance \code{eps} appropriate for the scale of the data.
 For \code{\%in\%} and \code{match()}, decide how to handle missing values and multiple
 matches. The examples below assume finite inputs and a scalar lookup value.
@@ -54,5 +55,5 @@ lint(
 \link{linters} for a complete list of linters available in lintr.
 }
 \section{Tags}{
-\link[=best_practices_linters]{best_practices}, \link[=configurable_linters]{configurable}, \link[=correctness_linters]{correctness}
+\link[=best_practices_linters]{best_practices}, \link[=configurable_linters]{configurable}, \link[=robustness_linters]{robustness}
 }

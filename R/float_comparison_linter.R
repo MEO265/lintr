@@ -1,12 +1,13 @@
 #' Avoid exact comparisons with floating-point literals
 #'
-#' Rounding can make `0.1 * 3 == 0.3` return `FALSE`. For elementwise
+#' Rounding can make `0.1 * 3 == 0.3` return `FALSE`. This linter checks
+#' `==`, `!=`, `%in%`, and `match()` for floating-point literals. For elementwise
 #' comparisons, choose a tolerance `eps` appropriate for the scale of the data.
 #' For `%in%` and `match()`, decide how to handle missing values and multiple
 #' matches. The examples below assume finite inputs and a scalar lookup value.
 #'
 #' @param lint_implicit_integer Logical, default `TRUE`. Set to `FALSE` to skip
-#'   plain numeric literals like `3`. Fractions such as `1 / 10` are still checked.
+#'   plain numeric literals like `3` and `0x1e`. Fractions such as `1 / 10` are still checked.
 #'
 #' @examples
 #' # will produce lints
@@ -51,101 +52,91 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     "
       and (
         contains(text(), '.')
-        or contains(text(), 'e')
-        or contains(text(), 'E')
+        or (
+          (starts-with(text(), '0x') or starts-with(text(), '0X'))
+          and (contains(text(), 'p') or contains(text(), 'P'))
+        )
+        or (
+          not(starts-with(text(), '0x') or starts-with(text(), '0X'))
+          and (contains(text(), 'e') or contains(text(), 'E'))
+        )
       )
     "
   }
 
+  excluded_constants <- xp_text_in_table(c("TRUE", "FALSE", "Inf", "NaN"))
   non_integer_const <- glue("
     NUM_CONST[
       not(starts-with(text(), 'NA'))
-      and not(text() = 'TRUE')
-      and not(text() = 'FALSE')
-      and not(text() = 'Inf' or text() = 'NaN')
+      and not({excluded_constants})
       and not(substring(text(), string-length(text())) = 'L')
       {integer_literal_filter}
     ]
   ")
 
-  integer_division <- "
-    SPECIAL[text() = '%/%']
-  "
+  # A call also has parentheses, but its function expression precedes the opening parenthesis.
+  wrapper <- "OP-LEFT-PAREN[not(preceding-sibling::expr)] or ((OP-PLUS or OP-MINUS) and count(expr) = 1)"
+  numeric_literal <- glue("NUM_CONST or (({wrapper}) and expr[NUM_CONST])")
 
-  numeric_literal <- "
-    NUM_CONST
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[NUM_CONST]
-    )
-  "
-
+  # R parses -1/10 as (-1)/10. In -(1/10), the parentheses separate the sign from OP-SLASH.
   non_integer_division <- glue("
-    (OP-SLASH or OP-DIV)
-    and count(expr) = 2
+    OP-SLASH
     and expr[1][{numeric_literal}]
     and expr[2][{numeric_literal}]
   ")
 
-  base_non_integer_expr <- glue("
-    {non_integer_const}
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[{non_integer_const}]
-    )
-    or (
-      {non_integer_division}
-    )
-    or (
-      OP-MINUS
-      and count(expr) = 1
-      and expr[{non_integer_division}]
-    )
-  ")
-
-  non_integer_c_call <- glue("
-    expr[1][SYMBOL_FUNCTION_CALL[text() = 'c']]
-    and expr[{base_non_integer_expr}]
-  ")
-
+  # Check the operand itself or the direct arguments of c(). Follow only signs and
+  # parentheses to reach the literal, including a sign around a parenthesized fraction.
+  operands <- "self::expr | expr[1][SYMBOL_FUNCTION_CALL[text() = 'c']]/following-sibling::expr"
   non_integer_expr <- glue("
-    {base_non_integer_expr}
-    or (
-      {non_integer_c_call}
-    )
+    (
+      {operands}
+      | ({operands})[{wrapper}]/expr
+      | ({operands})[{wrapper}]/expr[{wrapper}]/expr
+    )[
+      {non_integer_const}
+      or ({non_integer_division})
+    ]
   ")
 
+  exact_comparisons <- infix_metadata$xml_tag[infix_metadata$string_value %in% c("==", "!=")]
   xpath <- glue("
-    (//EQ | //SPECIAL[text() = '%in%'])[
-      parent::expr[
-        expr[{non_integer_expr}]
-        and not(expr[{integer_division}])
-      ]
+    (//{exact_comparisons[1L]} | //{exact_comparisons[2L]} | //SPECIAL[text() = '%in%'])[
+      parent::expr[expr[{non_integer_expr}]]
     ]
   ")
   is_numeric_xpath <- glue("boolean({non_integer_expr})")
   pipes <- setdiff(magrittr_pipes, "%$%")
-  piped_input_xpath <- glue("
-    boolean(parent::expr[
-      (preceding-sibling::PIPE and not(expr/PLACEHOLDER))
-      or (preceding-sibling::SPECIAL[{xp_text_in_table(pipes)}] and not(expr/SYMBOL[text() = '.']))
-    ])
+  pipe_lhs_xpath <- glue("
+    parent::expr[preceding-sibling::PIPE or preceding-sibling::SPECIAL[{xp_text_in_table(pipes)}]]
+      /preceding-sibling::expr[1]
   ")
 
   # Only x and table are compared. A numeric nomatch value is a return value.
   has_numeric_input <- function(call) {
+    # Skip method calls and match functions from other packages.
+    if (xml_find_lgl_(call, "boolean(OP-DOLLAR or OP-AT or SYMBOL_PACKAGE[text() != 'base'])")) {
+      return(FALSE)
+    }
+
     call_args <- xml_find_all_(call, "following-sibling::expr")
     arg_names <- get_r_string(
       call_args,
-      "preceding-sibling::*[not(self::COMMENT)][1][self::EQ_SUB]/preceding-sibling::*[not(self::COMMENT)][1]"
+      "preceding-sibling::*[not(self::COMMENT)][2][self::SYMBOL_SUB or self::STR_CONST]"
     )
     named_input <- pmatch(arg_names, c("x", "table"), nomatch = 0L) > 0L
-    piped <- xml_find_lgl_(call, piped_input_xpath)
-    n_positional <- 2L - sum(named_input) - piped
+    # A placeholder gives the piped value an explicit argument position.
+    pipe_lhs <- xml_find_all_(call, pipe_lhs_xpath)
+    placeholder <- xml_find_lgl_(call_args, "boolean(PLACEHOLDER or SYMBOL[text() = '.'])")
+    implicit_input <- length(pipe_lhs) > 0L && !any(placeholder)
+    n_positional <- 2L - sum(named_input) - implicit_input
     positional <- is.na(arg_names) & cumsum(is.na(arg_names)) <= n_positional
-    any(xml_find_lgl_(call_args[named_input | positional], is_numeric_xpath))
+    inputs <- named_input | positional
+    piped_input <- implicit_input || any(placeholder & inputs)
+    if (piped_input && any(xml_find_lgl_(pipe_lhs, is_numeric_xpath))) {
+      return(TRUE)
+    }
+    any(xml_find_lgl_(call_args[inputs], is_numeric_xpath))
   }
 
   Linter(linter_level = "expression", function(source_expression) {
@@ -159,7 +150,7 @@ float_comparison_linter <- function(lint_implicit_integer = TRUE) {
     c(
       xml_nodes_to_lints(
         comparisons, source_expression,
-        lint_message = ifelse(xml_name_(comparisons) == "EQ", equality_message, lookup_message),
+        lint_message = ifelse(xml_name_(comparisons) %in% exact_comparisons, equality_message, lookup_message),
         type = "warning"
       ),
       xml_nodes_to_lints(

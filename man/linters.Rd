@@ -21,7 +21,7 @@ The following tags exist:
 \item{\link[=common_mistakes_linters]{common_mistakes} (13 linters)}
 \item{\link[=configurable_linters]{configurable} (46 linters)}
 \item{\link[=consistency_linters]{consistency} (33 linters)}
-\item{\link[=correctness_linters]{correctness} (8 linters)}
+\item{\link[=correctness_linters]{correctness} (7 linters)}
 \item{\link[=default_linters]{default} (27 linters)}
 \item{\link[=efficiency_linters]{efficiency} (31 linters)}
 \item{\link[=executing_linters]{executing} (6 linters)}
@@ -30,7 +30,7 @@ The following tags exist:
 \item{\link[=portability_linters]{portability} (9 linters)}
 \item{\link[=readability_linters]{readability} (69 linters)}
 \item{\link[=regex_linters]{regex} (4 linters)}
-\item{\link[=robustness_linters]{robustness} (21 linters)}
+\item{\link[=robustness_linters]{robustness} (22 linters)}
 \item{\link[=style_linters]{style} (41 linters)}
 \item{\link[=tidy_design_linters]{tidy_design} (1 linters)}
 }
@@ -75,7 +75,7 @@ The following linters exist:
 \item{\code{\link{expect_true_false_linter}} (tags: best_practices, package_development, pkg_testthat, readability)}
 \item{\code{\link{expect_type_linter}} (tags: best_practices, package_development, pkg_testthat)}
 \item{\code{\link{fixed_regex_linter}} (tags: best_practices, configurable, efficiency, readability, regex)}
-\item{\code{\link{float_comparison_linter}} (tags: best_practices, configurable, correctness)}
+\item{\code{\link{float_comparison_linter}} (tags: best_practices, configurable, robustness)}
 \item{\code{\link{for_loop_index_linter}} (tags: best_practices, readability, robustness)}
 \item{\code{\link{function_argument_linter}} (tags: best_practices, consistency, style)}
 \item{\code{\link{function_left_parentheses_linter}} (tags: default, readability, style)}
